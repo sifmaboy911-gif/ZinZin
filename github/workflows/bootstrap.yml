@@ -1,0 +1,20 @@
+name: Bootstrap
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip project into repo root
+        run: |
+          unzip -o VPNBox-android.zip -d .
+          rm -f VPNBox-android.zip
+      - name: Commit unpacked project
+        uses: EndBug/add-and-commit@v9
+        with:
+          message: "Unpack VPNBox"
