@@ -13,15 +13,41 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Unzip project (if repo contains only the archive)
+      - name: Unzip project source (auto-detect latest VPNBox*.zip)
         run: |
-          if [ ! -f gradlew ] && [ -f VPNBox-android.zip ]; then
-            unzip -q VPNBox-android.zip -d /tmp/vpnbox-src
-            # архив распаковывается в папку vpnbox/ — переносим содержимое в корень
-            cp -a /tmp/vpnbox-src/vpnbox/. .
-            rm -f VPNBox-android.zip
+          set -e
+          if [ -f gradlew ]; then
+            echo "gradlew уже в корне — распаковка не нужна"
+            exit 0
           fi
+          # ищем ЛЮБОЙ архив проекта (VPNBox-android.zip, VPNBox-android-v1.1.0-src.zip и т.п.)
+          # если архивов несколько — берём тот, где номер версии в имени больше
+          BEST=""
+          BEST_VER="0"
+          for Z in VPNBox*.zip vpnbox*.zip; do
+            [ -f "$Z" ] || continue
+            V=$(echo "$Z" | grep -oE '[0-9]+(\.[0-9]+)*' | sort -V | tail -1)
+            V=${V:-0}
+            if [ -z "$BEST" ] || [ "$(printf '%s\n%s\n' "$V" "$BEST_VER" | sort -V | tail -1)" = "$V" ]; then
+              BEST="$Z"
+              BEST_VER="$V"
+            fi
+          done
+          if [ -z "$BEST" ]; then
+            echo "::error::В репозитории нет ни gradlew, ни архива VPNBox*.zip — нечего собирать"
+            exit 1
+          fi
+          echo "Распаковываю $BEST"
+          unzip -q "$BEST" -d /tmp/vpnbox-src
+          # архив мог упаковать содержимое в папку vpnbox/ — переносим её содержимое в корень
+          if [ -d /tmp/vpnbox-src/vpnbox ]; then
+            cp -a /tmp/vpnbox-src/vpnbox/. .
+          else
+            cp -a /tmp/vpnbox-src/. .
+          fi
+          rm -f "$BEST"
           ls -la
+          test -f gradlew || { echo "::error::В архиве нет gradlew — архив повреждён или это не проект VPNBox"; exit 1; }
 
       - name: Checkout sing-box source (pinned)
         uses: actions/checkout@v4
@@ -74,6 +100,13 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Read version from build.gradle.kts
+        id: ver
+        run: |
+          VERSION=$(grep -m1 'versionName' app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Собираемая версия: $VERSION"
+
       - name: Build release APK
         run: |
           chmod +x gradlew
@@ -81,12 +114,13 @@ jobs:
 
       - name: Prepare APK artifact
         run: |
+          VERSION=${{ steps.ver.outputs.version }}
           mkdir -p output
-          cp app/build/outputs/apk/release/app-release.apk output/VPNBox-v1.0.0.apk
+          cp app/build/outputs/apk/release/app-release.apk "output/VPNBox-v${VERSION}.apk"
           ls -la output/
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VPNBox-APK
-          path: output/VPNBox-v1.0.0.apk
+          name: VPNBox-v${{ steps.ver.outputs.version }}
+          path: output/VPNBox-v${{ steps.ver.outputs.version }}.apk
